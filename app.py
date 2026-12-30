@@ -66,8 +66,8 @@ def _get_secret(key: str, default: str = "") -> str:
 
 # ⚠️ Set these in .streamlit/secrets.toml, environment variables, or paste your rotated tokens below
 ACCESS_TOKEN = _get_secret("UPSTOX_ACCESS_TOKEN", "eyJ0eXAiOiJKV1QiLCJrZXlfaWQiOiJza192MS4wIiwiYWxnIjoiSFMyNTYifQ.eyJzdWIiOiIzTUJDMzIiLCJqdGkiOiI2YTkwNDljOGZiZmVkMzMwYmI0ZGEwY2IiLCJpc011bHRpQ2xpZW50IjpmYWxzZSwiaXNQbHVzUGxhbiI6ZmFsc2UsImlzRXh0ZW5kZWQiOnRydWUsImlhdCI6MTc4Nzg0MDk2OCwiaXNzIjoidWRhcGktZ2F0ZXdheS1zZXJ2aWNlIiwiZXhwIjoxODE5NDA0MDAwfQ.q4pIS3RWrJeWDl3KvPosg0kO0vKRSIAKXXZ2Sx4j3jU")
-TELEGRAM_BOT_TOKEN = _get_secret("TELEGRAM_BOT_TOKEN", "PASTE_YOUR_BOT_TOKEN_HERE")
-TELEGRAM_CHAT_ID = _get_secret("TELEGRAM_CHAT_ID", "")
+TELEGRAM_BOT_TOKEN = _get_secret("TELEGRAM_BOT_TOKEN", "9186869052:AAEiURxQEZ1Ec_-jcOcpLdfWNtw-I9fTDZ0")
+TELEGRAM_CHAT_ID = _get_secret("TELEGRAM_CHAT_ID", "783069669")
 
 # Scanner concurrency settings
 SCANNER_MAX_WORKERS = 10
@@ -395,6 +395,42 @@ def compute_macd_bar_styles(df_3min: pd.DataFrame) -> Tuple[List[str], List[str]
                 colors.append("rgba(56, 189, 248, 0.92)")
                 phases.append("Bullish Shift (Short Covering)")
     return colors, phases
+
+
+ALERTABLE_OI_SIGNALS = {"BEARISH SHIFT", "ACTIVE BEARISH", "BULLISH SHIFT", "ACTIVE BULLISH"}
+
+
+def _format_oi_flow_tg_alert(
+    symbol: str,
+    expiry: str,
+    sig: dict,
+    prev_badge: Optional[str],
+    spot: Optional[float],
+    atm_strike: float,
+    macro_pcr: Optional[float],
+    micro_pcr: Optional[float],
+    vix: str,
+    res_strike: float,
+    sup_strike: float,
+    max_pain: float,
+    net_oi_now: float,
+    bar_time: str,
+) -> str:
+    flip_line = f"{prev_badge} → {sig['badge']}" if prev_badge else sig["badge"]
+    spot_txt = f"₹{spot:,.2f}" if spot else "N/A"
+    pcr_txt = f"{macro_pcr:.2f}" if macro_pcr is not None else "N/A"
+    mpcr_txt = f"{micro_pcr:.2f}" if micro_pcr is not None else "N/A"
+    return (
+        f"*{sig['title']}*\n"
+        f"• Instrument: *{symbol}* ({expiry})\n"
+        f"• Signal Flip: `{flip_line}`\n"
+        f"• Spot: {spot_txt} | ATM: {int(atm_strike) if atm_strike else 'N/A'}\n"
+        f"• Net OI: {net_oi_now:+.1f}L | 3m Delta: {sig['last_delta']:+.1f}L | 9m Shift: {sig['shift_9m']:+.1f}L\n"
+        f"• Slopes (9m): Put {sig['put_slope']:+.1f}L | Call {sig['call_slope']:+.1f}L\n"
+        f"• PCR (±5 / ±2): {pcr_txt} / {mpcr_txt} | VIX: {vix}\n"
+        f"• Levels: Sup {int(sup_strike) if sup_strike else 0} | Res {int(res_strike) if res_strike else 0} | Max Pain {int(max_pain) if max_pain else 0}\n"
+        f"• Time: {bar_time} IST"
+    )
 
 
 # ===================================================================
@@ -751,7 +787,16 @@ tab1, tab2, tab3, tab4 = st.tabs(
 # TAB 1: FNO POSITIONAL TERMINAL (UPGRADED)
 # ===================================================================
 with tab1:
-    st.markdown("### 🎯 FnO Positional Intelligence Terminal")
+    t1_hdr_col, t1_tg_col = st.columns([8, 2])
+    with t1_hdr_col:
+        st.markdown("### 🎯 FnO Positional Intelligence Terminal")
+    with t1_tg_col:
+        tab1_tg_enabled = st.toggle(
+            "📲 OI Flow Telegram Alerts",
+            value=True,
+            key="tab1_tg_alerts_toggle",
+            help="Send a deduplicated Telegram alert whenever the Live Signal Banner flips into Bearish Shift, Active Bearish, Bullish Shift, or Active Bullish.",
+        )
     st.markdown("---")
 
     def get_expiries_for_symbol(symbol, df):
@@ -945,6 +990,8 @@ with tab1:
                 columns=["Time_IST", "Spot", "PCR", "VIX", "Call_Chg_Lakhs", "Put_Chg_Lakhs"]
             )
             st.session_state.pop(f"prev_greeks_{target_instrument_key}_{selected_expiry}", None)
+            if "tab1_last_alert_badge" in st.session_state:
+                st.session_state.tab1_last_alert_badge.pop((current_date_str, state_prefix), None)
 
             st.toast("Data reset — re-anchoring to current ATM & fresh OI baseline.", icon="🔄")
             st.rerun()
@@ -1144,6 +1191,41 @@ with tab1:
         # LIVE OI FLOW SIGNAL BANNER
         # -------------------------------------------------------------------
         sig = classify_oi_flow_signal(df_3min)
+
+        # Deduplicated Telegram alert on state flip into actionable OI flow phases
+        if "tab1_last_alert_badge" not in st.session_state:
+            st.session_state.tab1_last_alert_badge = {}
+        alert_track_key = (current_date_str, state_prefix)
+        prev_alert_badge = st.session_state.tab1_last_alert_badge.get(alert_track_key)
+        curr_badge = sig["badge"]
+
+        if (
+            tab1_tg_enabled
+            and curr_badge in ALERTABLE_OI_SIGNALS
+            and curr_badge != prev_alert_badge
+            and not df_3min.empty
+        ):
+            net_oi_now = float(df_3min["Net_OI_Chg"].iloc[-1])
+            latest_bar_time = str(df_3min["Time_IST"].iloc[-1])
+            tg_msg = _format_oi_flow_tg_alert(
+                symbol=str(selected_symbol),
+                expiry=str(selected_expiry),
+                sig=sig,
+                prev_badge=prev_alert_badge,
+                spot=underlying_spot,
+                atm_strike=live_atm_strike,
+                macro_pcr=live_pcr,
+                micro_pcr=micro_pcr,
+                vix=str(live_vix),
+                res_strike=resistance_strike,
+                sup_strike=support_strike,
+                max_pain=max_pain_strike,
+                net_oi_now=net_oi_now,
+                bar_time=latest_bar_time,
+            )
+            send_telegram_alert(tg_msg)
+            st.session_state.tab1_last_alert_badge[alert_track_key] = curr_badge
+
         spot_str = f"Spot: ₹{underlying_spot:,.2f}" if underlying_spot else ""
         st.markdown(
             f"""
