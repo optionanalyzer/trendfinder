@@ -15,7 +15,7 @@ Upgrades included:
   * Strict NSE FnO-only equity universe (zero cash-only stocks)
   * 10-thread parallel historical caching & live scanning
   * Wilder's RSI(10) matching TradingView + non-repainting closed 5-minute bar evaluation
-  * True Daily Chg % vs previous trading day's close + deduplicated Telegram breakout alerts
+  * True Daily Chg % vs previous trading day's close (Telegram alerts disabled — Tab 1 only)
 - Tab 3 (Sector Scope): Real-time sectoral heat map & constituent drill-down
 - Tab 4 (Live Sheet): Live OI tracker with 3-min Delta & fixed Sideways strength logic
 """
@@ -721,24 +721,6 @@ def evaluate_symbol_data(
         "high15": high15,
         "low15": low15,
     }
-
-
-def _format_scanner_tg_alert(res: dict, direction: str) -> str:
-    icon = "🟢" if direction == "BULL" else "🔴"
-    label = "BULLISH BREAKOUT" if direction == "BULL" else "BEARISH BREAKDOWN"
-    sign = "+" if res["daily_chg_pct"] >= 0 else ""
-    vwap_sign = "+" if res["vwap_dist"] >= 0 else ""
-    orb_level = res["high15"] if direction == "BULL" else res["low15"]
-    orb_label = "ORB High" if direction == "BULL" else "ORB Low"
-    tv_url = f"https://in.tradingview.com/chart/?symbol=NSE:{res['symbol']}"
-    return (
-        f"{icon} *{label}: {res['symbol']}*\n"
-        f"• LTP: ₹{res['ltp']:.2f} ({sign}{res['daily_chg_pct']:.2f}%)\n"
-        f"• RVOL: {res['rvol']:.2f}x | RSI(10): {res['rsi10']:.1f}\n"
-        f"• VWAP Dist: {vwap_sign}{res['vwap_dist']:.2f}% | {orb_label}: ₹{orb_level:.2f}\n"
-        f"• Closed 5m Bar: {res['bar_time']} IST\n"
-        f"• [Open Chart]({tv_url})"
-    )
 
 
 def scanner_rows_to_df(rows: List[ScannerRow]) -> pd.DataFrame:
@@ -1703,16 +1685,14 @@ with tab2:
         "Closed 5-Min Bar: 15m ORB Breakout · EMA 5/21 · Wilder RSI(10) · VWAP · RVOL ≥ Threshold"
     )
 
-    ctrl1, ctrl2, ctrl3, ctrl4 = st.columns([1.4, 1.4, 1.2, 1.0])
+    ctrl1, ctrl2, ctrl3 = st.columns([1.5, 1.3, 1.0])
     with ctrl1:
         auto_scan = st.toggle("Auto-Scan on Refresh", value=True, key="scanner_auto_toggle")
     with ctrl2:
-        enable_tg = st.toggle("Telegram Breakout Alerts", value=True, key="scanner_tg_toggle")
-    with ctrl3:
         rvol_threshold = st.number_input(
             "Min RVOL", min_value=1.0, max_value=5.0, value=1.5, step=0.1, key="scanner_rvol_min"
         )
-    with ctrl4:
+    with ctrl3:
         manual_trigger = st.button("🔄 Scan Now", use_container_width=True, key="scanner_manual_btn")
 
     try:
@@ -1801,8 +1781,6 @@ with tab2:
                     if is_new and alert_key not in alerted:
                         alerted.add(alert_key)
                         scan_logs.append(f"🟢 NEW BULL: {sym} @ ₹{res['ltp']:.2f} (RVOL {res['rvol']:.2f}x)")
-                        if enable_tg:
-                            send_telegram_alert(_format_scanner_tg_alert(res, "BULL"))
 
                 elif res["is_bearish"]:
                     is_new = sym not in active_bears
@@ -1823,8 +1801,6 @@ with tab2:
                     if is_new and alert_key not in alerted:
                         alerted.add(alert_key)
                         scan_logs.append(f"🔴 NEW BEAR: {sym} @ ₹{res['ltp']:.2f} (RVOL {res['rvol']:.2f}x)")
-                        if enable_tg:
-                            send_telegram_alert(_format_scanner_tg_alert(res, "BEAR"))
 
                 else:
                     if sym in active_bulls:
