@@ -65,7 +65,7 @@ def _get_secret(key: str, default: str = "") -> str:
 
 
 # ⚠️ Set these in .streamlit/secrets.toml, environment variables, or paste your rotated tokens below
-ACCESS_TOKEN = _get_secret("UPSTOX_ACCESS_TOKEN", "PASTE_YOUR_UPSTOX_ACCESS_TOKEN_HERE")
+ACCESS_TOKEN = _get_secret("UPSTOX_ACCESS_TOKEN", "eyJ0eXAiOiJKV1QiLCJrZXlfaWQiOiJza192MS4wIiwiYWxnIjoiSFMyNTYifQ.eyJzdWIiOiIzTUJDMzIiLCJqdGkiOiI2YTkwNDljOGZiZmVkMzMwYmI0ZGEwY2IiLCJpc011bHRpQ2xpZW50IjpmYWxzZSwiaXNQbHVzUGxhbiI6ZmFsc2UsImlzRXh0ZW5kZWQiOnRydWUsImlhdCI6MTc4Nzg0MDk2OCwiaXNzIjoidWRhcGktZ2F0ZXdheS1zZXJ2aWNlIiwiZXhwIjoxODE5NDA0MDAwfQ.q4pIS3RWrJeWDl3KvPosg0kO0vKRSIAKXXZ2Sx4j3jU")
 TELEGRAM_BOT_TOKEN = _get_secret("TELEGRAM_BOT_TOKEN", "PASTE_YOUR_BOT_TOKEN_HERE")
 TELEGRAM_CHAT_ID = _get_secret("TELEGRAM_CHAT_ID", "")
 
